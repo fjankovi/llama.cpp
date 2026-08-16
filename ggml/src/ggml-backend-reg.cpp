@@ -418,7 +418,7 @@ static fs::path get_executable_path() {
     }
     return base_path + "/";
 #elif defined(__linux__) || defined(__FreeBSD__)
-    std::string base_path = ".";
+    std::string base_path; // empty on failure, do not fall back to the current dir
     std::vector<char> path(1024);
     while (true) {
         // get executable path
@@ -440,6 +440,10 @@ static fs::path get_executable_path() {
             break;
         }
         path.resize(path.size() * 2);
+    }
+
+    if (base_path.empty()) {
+        return {};
     }
 
     return base_path + "/";
@@ -488,9 +492,10 @@ static ggml_backend_reg_t ggml_backend_load_best(const char * name, bool silent,
 #ifdef GGML_BACKEND_DIR
         search_paths.push_back(fs::u8path(GGML_BACKEND_DIR));
 #endif
-        // default search paths: executable directory, current directory
+        // default search path: executable directory
+        // note: the current dir is not searched. it is often writable by others, and
+        //       every matching file is dlopen()'d below, which runs its constructors
         search_paths.push_back(get_executable_path());
-        search_paths.push_back(fs::current_path());
     } else {
         search_paths.push_back(fs::u8path(user_search_path));
     }
