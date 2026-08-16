@@ -212,7 +212,8 @@ bool server_http_context::init(const common_params & params) {
         }
 
         // If path is public or a UI asset, skip validation
-        if (get_public_endpoints.count(req.path)) {
+        // only read methods are public: a public path can also serve writes (e.g. POST/DELETE /models in router mode)
+        if ((req.method == "GET" || req.method == "HEAD") && get_public_endpoints.count(req.path)) {
             return true;
         }
 

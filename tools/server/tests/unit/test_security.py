@@ -24,6 +24,23 @@ def test_access_public_endpoint(endpoint: str):
     assert "error" not in res.body
 
 
+def test_public_path_write_methods_require_api_key():
+    """/models is public for GET only - the router also serves POST/DELETE on it"""
+    global server
+    server = ServerPreset.router()
+    server.api_key = TEST_API_KEY
+    server.start()
+
+    res = server.make_request("GET", "/models")
+    assert res.status_code == 200
+
+    res = server.make_request("DELETE", "/models?model=some-model")
+    assert res.status_code == 401
+
+    res = server.make_request("POST", "/models", data={"model": "some-user/some-model"})
+    assert res.status_code == 401
+
+
 def test_access_static_assets_without_api_key():
     """Static web UI assets should not require API key authentication (issue #21229)"""
     global server
