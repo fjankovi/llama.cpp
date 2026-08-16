@@ -627,8 +627,8 @@ class LazyUnpickler(pickle.Unpickler):
     }
 
     def find_class(self, module: str, name: str) -> Any:
-        if not module.startswith('torch'):
-            return super().find_class(module, name)
+        if (module, name) not in self.CLASSES:
+            raise pickle.UnpicklingError(f"disallowed global during unpickling: {module}.{name}")
         return self.CLASSES[(module, name)]
 
 
