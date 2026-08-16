@@ -674,6 +674,9 @@ struct common_params {
     std::string slot_save_path;
     std::string media_path; // path to directory for loading media files
 
+    bool media_remote               = true;  // allow media to be fetched from http(s) URLs
+    bool media_allow_private_hosts  = false; // allow media URLs that point to private or loopback addresses
+
     float slot_prompt_similarity = 0.1f;
 
     // batched-bench params

@@ -243,3 +243,52 @@ def test_local_media_file(media_path, image_url, success,):
         assert res.status_code == 200
     else:
         assert res.status_code == 400
+
+
+def make_media_request(server: ServerProcess, url: str):
+    return server.make_request("POST", "/apply-template", data={
+        "messages": [
+            {"role": "user", "content": [
+                {"type": "text", "text": "test"},
+                {"type": "image_url", "image_url": {"url": url}},
+            ]},
+        ],
+    })
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:80/x.png",
+        "http://localhost:80/x.png",
+        "http://[::1]:80/x.png",
+        "http://169.254.169.254/latest/meta-data/",  # cloud metadata
+        "http://10.0.0.1/x.png",
+        "http://192.168.1.1/x.png",
+        "http://172.16.0.1/x.png",
+    ]
+)
+def test_remote_media_private_host_is_rejected(url):
+    server = ServerPreset.tinygemma3()
+    server.start()
+    res = make_media_request(server, url)
+    assert res.status_code == 400
+    assert "public address" in res.body["error"]["message"]
+
+
+def test_remote_media_private_host_allowed_with_flag():
+    server = ServerPreset.tinygemma3()
+    server.media_allow_private_hosts = True
+    server.start()
+    res = make_media_request(server, "http://127.0.0.1:1/x.png")
+    # nothing is listening there, so this fails at the fetch and not at the host check
+    assert res.status_code != 400 or "public address" not in res.body["error"]["message"]
+
+
+def test_remote_media_can_be_disabled():
+    server = ServerPreset.tinygemma3()
+    server.no_remote_media = True
+    server.start()
+    res = make_media_request(server, "http://example.com/x.png")
+    assert res.status_code == 400
+    assert "disabled" in res.body["error"]["message"]

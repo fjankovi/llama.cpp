@@ -10,6 +10,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -434,38 +436,174 @@ static int common_download_file_single_online(const std::string & url,
     return head->status;
 }
 
+// true only for a globally-routable unicast address
+static bool remote_addr_is_public(const struct sockaddr * sa) {
+    if (sa->sa_family == AF_INET) {
+        const uint32_t addr = ntohl(((const struct sockaddr_in *) sa)->sin_addr.s_addr);
+
+        const uint8_t a = (addr >> 24) & 0xFF;
+        const uint8_t b = (addr >> 16) & 0xFF;
+
+        if (a == 0)                       { return false; } // 0.0.0.0/8      this network
+        if (a == 10)                      { return false; } // 10.0.0.0/8     private
+        if (a == 127)                     { return false; } // 127.0.0.0/8    loopback
+        if (a == 100 && (b & 0xC0) == 64) { return false; } // 100.64.0.0/10  CGNAT
+        if (a == 169 && b == 254)         { return false; } // 169.254.0.0/16 link-local, cloud metadata
+        if (a == 172 && (b & 0xF0) == 16) { return false; } // 172.16.0.0/12  private
+        if (a == 192 && b == 0)           { return false; } // 192.0.0.0/24   IETF assignments
+        if (a == 192 && b == 168)         { return false; } // 192.168.0.0/16 private
+        if (a == 198 && (b & 0xFE) == 18) { return false; } // 198.18.0.0/15  benchmarking
+        if (a >= 224)                     { return false; } // multicast and reserved
+
+        return true;
+    }
+
+    if (sa->sa_family == AF_INET6) {
+        const uint8_t * a = ((const struct sockaddr_in6 *) sa)->sin6_addr.s6_addr;
+
+        // for IPv4-mapped (::ffff:0:0/96) and NAT64 (64:ff9b::/96), judge the IPv4 address inside
+        static const uint8_t v4_mapped[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF };
+        static const uint8_t v4_nat64  [12] = { 0, 0x64, 0xFF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0 };
+        if (memcmp(a, v4_mapped, 12) == 0 || memcmp(a, v4_nat64, 12) == 0) {
+            struct sockaddr_in v4 = {};
+            v4.sin_family = AF_INET;
+            memcpy(&v4.sin_addr.s_addr, a + 12, 4);
+            return remote_addr_is_public((const struct sockaddr *) &v4);
+        }
+
+        static const uint8_t zeros[16] = {};
+        if (memcmp(a, zeros, 16) == 0)                    { return false; } // ::       unspecified
+        if (memcmp(a, zeros, 15) == 0 && a[15] == 1)      { return false; } // ::1      loopback
+        if ((a[0] & 0xFE) == 0xFC)                        { return false; } // fc00::/7  unique local
+        if (a[0] == 0xFE && (a[1] & 0xC0) == 0x80)        { return false; } // fe80::/10 link-local
+        if (a[0] == 0xFF)                                 { return false; } // ff00::/8  multicast
+
+        return true;
+    }
+
+    return false;
+}
+
+// resolve host and reject it if any answer is not public, then return one validated address.
+// the caller pins the connection to it, otherwise the name is resolved again at connect time
+// and the answer can change in between (DNS rebinding)
+static std::string remote_resolve_public_host(const std::string & host) {
+    struct addrinfo hints = {};
+    hints.ai_family   = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+
+    struct addrinfo * res = nullptr;
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || res == nullptr) {
+        throw std::invalid_argument("cannot resolve host: " + host);
+    }
+
+    std::string addr;
+    bool        is_public = true;
+
+    for (struct addrinfo * ai = res; ai != nullptr; ai = ai->ai_next) {
+        if (!remote_addr_is_public(ai->ai_addr)) {
+            is_public = false;
+            break;
+        }
+
+        if (addr.empty()) {
+            char buf[INET6_ADDRSTRLEN] = {};
+            const void * src = ai->ai_family == AF_INET
+                ? (const void *) &((struct sockaddr_in  *) ai->ai_addr)->sin_addr
+                : (const void *) &((struct sockaddr_in6 *) ai->ai_addr)->sin6_addr;
+            if (inet_ntop(ai->ai_family, src, buf, sizeof(buf)) != nullptr) {
+                addr = buf;
+            }
+        }
+    }
+
+    freeaddrinfo(res);
+
+    if (!is_public || addr.empty()) {
+        throw std::invalid_argument("host does not resolve to a public address: " + host);
+    }
+
+    return addr;
+}
+
+static bool remote_host_is_ip(const std::string & host) {
+    struct in_addr  v4;
+    struct in6_addr v6;
+    return inet_pton(AF_INET, host.c_str(), &v4) == 1 || inet_pton(AF_INET6, host.c_str(), &v6) == 1;
+}
+
+// join a Location value against the URL it came from
+static std::string remote_join_url(const common_http_url & base, const std::string & location) {
+    if (location.find("://") != std::string::npos) {
+        return location;
+    }
+
+    const std::string origin = base.scheme + "://" + common_http_format_host(base.host) + ":" + std::to_string(base.port);
+
+    if (!location.empty() && location[0] == '/') {
+        return origin + location;
+    }
+
+    const auto slash = base.path.rfind('/');
+    return origin + base.path.substr(0, slash == std::string::npos ? 0 : slash + 1) + location;
+}
+
 std::pair<long, std::vector<char>> common_remote_get_content(const std::string          & url,
                                                              const common_remote_params & params) {
-    auto [cli, parts] = common_http_client(url);
+    // httplib follows redirects on its own, which would skip the check on the new host,
+    // so with public_hosts_only we follow them here instead and check each hop
+    const int max_hops = params.public_hosts_only ? 8 : 0;
 
-    httplib::Headers headers;
-    for (const auto & h : params.headers) {
-        headers.emplace(h.first, h.second);
+    std::string next_url = url;
+
+    for (int hop = 0; ; hop++) {
+        auto [cli, parts] = common_http_client(next_url);
+
+        if (params.public_hosts_only) {
+            const std::string addr = remote_resolve_public_host(parts.host);
+            if (!remote_host_is_ip(parts.host)) {
+                cli.set_hostname_addr_map({{ parts.host, addr }});
+            }
+            cli.set_follow_location(false);
+        }
+
+        httplib::Headers headers;
+        for (const auto & h : params.headers) {
+            headers.emplace(h.first, h.second);
+        }
+        if (headers.find("User-Agent") == headers.end()) {
+            headers.emplace("User-Agent", "llama-cpp/" + std::string(llama_build_info()));
+        }
+
+        if (params.timeout > 0) {
+            // without this, connect uses the httplib default of 300s and ignores the timeout
+            cli.set_connection_timeout(params.timeout, 0);
+            cli.set_read_timeout(params.timeout, 0);
+            cli.set_write_timeout(params.timeout, 0);
+        }
+
+        std::vector<char> buf;
+        auto res = cli.Get(parts.path, headers,
+            [&](const char *data, size_t len) {
+                buf.insert(buf.end(), data, data + len);
+                return params.max_size == 0 ||
+                       buf.size() <= static_cast<size_t>(params.max_size);
+            },
+            nullptr
+        );
+
+        if (!res) {
+            throw std::runtime_error("error: cannot make GET request");
+        }
+
+        const bool is_redirect = res->status >= 300 && res->status < 400 && res->has_header("Location");
+        if (is_redirect && hop < max_hops) {
+            next_url = remote_join_url(parts, res->get_header_value("Location"));
+            continue;
+        }
+
+        return { res->status, std::move(buf) };
     }
-    if (headers.find("User-Agent") == headers.end()) {
-        headers.emplace("User-Agent", "llama-cpp/" + std::string(llama_build_info()));
-    }
-
-    if (params.timeout > 0) {
-        cli.set_read_timeout(params.timeout, 0);
-        cli.set_write_timeout(params.timeout, 0);
-    }
-
-    std::vector<char> buf;
-    auto res = cli.Get(parts.path, headers,
-        [&](const char *data, size_t len) {
-            buf.insert(buf.end(), data, data + len);
-            return params.max_size == 0 ||
-                   buf.size() <= static_cast<size_t>(params.max_size);
-        },
-        nullptr
-    );
-
-    if (!res) {
-        throw std::runtime_error("error: cannot make GET request");
-    }
-
-    return { res->status, std::move(buf) };
 }
 
 int common_download_file_single(const std::string & url,

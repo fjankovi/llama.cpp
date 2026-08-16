@@ -219,6 +219,8 @@ For the full list of features, please refer to [server's changelog](https://gith
 | `--slots, --no-slots` | expose slots monitoring endpoint (default: enabled)<br/>(env: LLAMA_ARG_ENDPOINT_SLOTS) |
 | `--slot-save-path PATH` | path to save slot kv cache (default: disabled) |
 | `--media-path PATH` | directory for loading local media files; files can be accessed via file:// URLs using relative paths (default: disabled) |
+| `--remote-media, --no-remote-media` | allow media (image, audio, video) to be fetched from http(s) URLs given in a request (default: enabled)<br/>(env: LLAMA_ARG_REMOTE_MEDIA) |
+| `--media-allow-private-hosts` | allow remote media URLs that point to private, loopback or link-local addresses (default: disabled)<br/>(env: LLAMA_ARG_MEDIA_ALLOW_PRIVATE_HOSTS) |
 | `--models-dir PATH` | directory containing models for the router server (default: disabled)<br/>(env: LLAMA_ARG_MODELS_DIR) |
 | `--models-preset PATH` | path to INI file containing model presets for the router server (default: disabled)<br/>(env: LLAMA_ARG_MODELS_PRESET) |
 | `--models-max N` | for router server, maximum number of models to load simultaneously (default: 4, 0 = unlimited)<br/>(env: LLAMA_ARG_MODELS_MAX) |
@@ -1282,6 +1284,7 @@ For multimodal input (typed content, `messages[i].content[j]`):
     - Either `input_video.data` or `input_video.url` can be specified, can be a remote URL, raw base64 or path to local file
     - Accepts formats supported by `ffmpeg`
 - Note: for local file, make sure to set `--media-path`. File path must be prefixed by `file://`
+- Note: a remote URL must point to a public address. Private, loopback and link-local addresses are refused, on the first request and on every redirect after it, so that a request cannot make the server read from the local network. Use `--media-allow-private-hosts` if the media is on your own network, or `--no-remote-media` to refuse remote URLs completely.
 
 *Examples:*
 

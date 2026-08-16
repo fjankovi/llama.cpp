@@ -1040,19 +1040,26 @@ json oaicompat_completion_params_parse(const json & body) {
 static void handle_media(
         std::vector<raw_buffer> & out_files,
         const std::string & url,
-        const std::string & media_path,
+        const server_chat_params & opt,
         bool accept_base64_uri) {
+    const std::string & media_path = opt.media_path;
+
     if (!media_path.empty()) {
         // should already be enforced by arg.cpp, but checking just in case
         GGML_ASSERT(media_path.back() == DIRECTORY_SEPARATOR);
     }
 
     if (string_starts_with(url, "http")) {
+        if (!opt.media_remote) {
+            throw std::invalid_argument("remote media URLs are disabled, use a data: URI instead");
+        }
         // download remote image
         // TODO @ngxson : maybe make these params configurable
         common_remote_params params;
         params.max_size = 1024 * 1024 * 10; // 10MB
         params.timeout  = 10; // seconds
+        // the URL comes from the request, so keep it away from anything on the local network
+        params.public_hosts_only = !opt.media_allow_private_hosts;
         SRV_INF("downloading image from '%s'\n", url.c_str());
         auto res = common_remote_get_content(url, params);
         if (200 <= res.first && res.first < 300) {
@@ -1197,7 +1204,7 @@ json oaicompat_chat_params_parse(
 
                 json image_url = json_value(p, "image_url", json::object());
                 std::string url = json_value(image_url, "url", std::string());
-                handle_media(out_files, url, opt.media_path, true);
+                handle_media(out_files, url, opt, true);
 
                 p["type"] = "media_marker";
                 p["text"] = get_media_marker();
@@ -1212,7 +1219,7 @@ json oaicompat_chat_params_parse(
                 json input_audio = json_value(p, "input_audio", json::object());
                 std::string url  = json_value(input_audio, "data",
                                         json_value(input_audio, "url", std::string()));
-                handle_media(out_files, url, opt.media_path, false);
+                handle_media(out_files, url, opt, false);
 
                 p["type"] = "media_marker";
                 p["text"] = get_media_marker();
@@ -1226,7 +1233,7 @@ json oaicompat_chat_params_parse(
                 json input_video = json_value(p, "input_video", json::object());
                 std::string url  = json_value(input_video, "data",
                                         json_value(input_video, "url", std::string()));
-                handle_media(out_files, url, opt.media_path, false);
+                handle_media(out_files, url, opt, false);
 
                 p["type"] = "media_marker";
                 p["text"] = get_media_marker();

@@ -3581,6 +3581,21 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
+        {"--remote-media"},
+        {"--no-remote-media"},
+        string_format("allow media (image, audio, video) to be fetched from http(s) URLs given in a request (default: %s)", params.media_remote ? "enabled" : "disabled"),
+        [](common_params & params, bool value) {
+            params.media_remote = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_REMOTE_MEDIA"));
+    add_opt(common_arg(
+        {"--media-allow-private-hosts"},
+        string_format("allow remote media URLs that point to private, loopback or link-local addresses (default: %s)", params.media_allow_private_hosts ? "enabled" : "disabled"),
+        [](common_params & params) {
+            params.media_allow_private_hosts = true;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_MEDIA_ALLOW_PRIVATE_HOSTS"));
+    add_opt(common_arg(
         {"--models-dir"}, "PATH",
         "directory containing models for the router server (default: disabled)",
         [](common_params & params, const std::string & value) {

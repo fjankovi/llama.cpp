@@ -109,6 +109,8 @@ class ServerProcess:
     mmproj_url: str | None = None
     no_mmproj: bool | None = None
     media_path: str | None = None
+    no_remote_media: bool = False
+    media_allow_private_hosts: bool = False
     sleep_idle_seconds: int | None = None
     cache_ram: int | None = None
     no_cache_idle_slots: bool = False
@@ -267,6 +269,10 @@ class ServerProcess:
             server_args.append("--no-mmproj")
         if self.media_path:
             server_args.extend(["--media-path", self.media_path])
+        if self.no_remote_media:
+            server_args.append("--no-remote-media")
+        if self.media_allow_private_hosts:
+            server_args.append("--media-allow-private-hosts")
         if self.sleep_idle_seconds is not None:
             server_args.extend(["--sleep-idle-seconds", self.sleep_idle_seconds])
         if self.cache_ram is not None:
