@@ -5218,9 +5218,12 @@ static void ggml_compute_forward_get_rows_back_f32_f16(
 
     GGML_ASSERT( dst->ne[0] == nc);
     GGML_ASSERT(src0->nb[0] == sizeof(ggml_fp16_t));
+    GGML_ASSERT(src1->type  == GGML_TYPE_I32);
+    GGML_ASSERT(nr <= src0->ne[1]);
 
     for (int i = 0; i < nr; ++i) {
         const int r = ((int32_t *) src1->data)[i];
+        GGML_ASSERT(r >= 0 && r < dst->ne[1]);
 
         for (int j = 0; j < nc; ++j) {
             ggml_fp16_t v = ((ggml_fp16_t *) ((char *) src0->data + i*src0->nb[1]))[j];
@@ -5251,9 +5254,12 @@ static void ggml_compute_forward_get_rows_back_f32(
 
     GGML_ASSERT( dst->ne[0] == nc);
     GGML_ASSERT(src0->nb[0] == sizeof(float));
+    GGML_ASSERT(src1->type  == GGML_TYPE_I32);
+    GGML_ASSERT(nr <= src0->ne[1]);
 
     for (int i = 0; i < nr; ++i) {
         const int r = ((int32_t *) src1->data)[i];
+        GGML_ASSERT(r >= 0 && r < dst->ne[1]);
 
         ggml_vec_add_f32(nc,
                 (float *) ((char *)  dst->data + r*dst->nb[1]),
