@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cinttypes>
+#include <new>
 #include <vector>
 
 //#define MTMD_AUDIO_DEBUG
@@ -336,7 +337,26 @@ static bool decode_audio_from_buf(const unsigned char * buf_in, size_t len, int 
         return false;
     }
 
-    pcmf32_mono.resize(frame_count);
+    // guard against untrusted, decoder-reported frame counts: a tiny audio blob
+    // (e.g. a 42-byte FLAC header with a crafted STREAMINFO total-samples field)
+    // can report tens of billions of frames, turning the resize() below into a
+    // multi-hundred-GB allocation and OOM-killing the process (CWE-770).
+    constexpr ma_uint64 MTMD_AUDIO_MAX_FRAMES = 48000ULL * 60 * 30; // 30 min @ 48 kHz
+    if (frame_count == 0 || frame_count > MTMD_AUDIO_MAX_FRAMES) {
+        LOG_ERR("%s: rejecting audio with reported frame count %llu (max %llu)\n", __func__,
+                (unsigned long long) frame_count, (unsigned long long) MTMD_AUDIO_MAX_FRAMES);
+        ma_decoder_uninit(&decoder);
+        return false;
+    }
+
+    try {
+        pcmf32_mono.resize(frame_count);
+    } catch (const std::bad_alloc &) {
+        LOG_ERR("%s: failed to allocate %llu audio frames\n", __func__,
+                (unsigned long long) frame_count);
+        ma_decoder_uninit(&decoder);
+        return false;
+    }
     result = ma_decoder_read_pcm_frames(&decoder, pcmf32_mono.data(), frame_count, &frames_read);
     if (result != MA_SUCCESS) {
         ma_decoder_uninit(&decoder);
