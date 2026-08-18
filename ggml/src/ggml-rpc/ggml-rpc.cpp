@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cinttypes>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <vector>
@@ -22,6 +23,29 @@ static const char * RPC_DEBUG = std::getenv("GGML_RPC_DEBUG");
 
 #define LOG_DBG(...) \
     do { if (RPC_DEBUG) GGML_LOG_DEBUG(__VA_ARGS__); } while (0)
+
+// Upper bound (in bytes) on a single RPC message body accepted by the server.
+// The body length is an attacker-controlled uint64 read off the wire before any
+// allocation, so without a bound a single 8-byte header can force the server to
+// commit and fault an arbitrary amount of memory (CWE-770). The default is
+// deliberately generous so it never rejects a legitimate whole-tensor
+// SET_TENSOR / GRAPH_COMPUTE payload on a large model; lower it via
+// GGML_RPC_MAX_MSG_SIZE (bytes) on memory-constrained or network-exposed hosts.
+static uint64_t rpc_max_msg_size() {
+    static const uint64_t size = []() -> uint64_t {
+        const char * env = std::getenv("GGML_RPC_MAX_MSG_SIZE");
+        if (env != nullptr) {
+            char * end = nullptr;
+            unsigned long long v = std::strtoull(env, &end, 10);
+            if (end != env && *end == '\0' && v > 0) {
+                return (uint64_t) v;
+            }
+            GGML_LOG_ERROR("Invalid GGML_RPC_MAX_MSG_SIZE='%s', using default\n", env);
+        }
+        return 16ULL << 30; // 16 GiB
+    }();
+    return size;
+}
 
 
 namespace fs = std::filesystem;
@@ -270,6 +294,12 @@ static bool recv_msg(socket_ptr sock, void * msg, size_t msg_size) {
 static bool recv_msg(socket_ptr sock, std::vector<uint8_t> & input) {
     uint64_t size;
     if (!sock->recv_data(&size, sizeof(size))) {
+        return false;
+    }
+    if (size > rpc_max_msg_size()) {
+        GGML_LOG_ERROR("rpc: rejecting message of %" PRIu64 " bytes (limit %" PRIu64 "); "
+                       "raise GGML_RPC_MAX_MSG_SIZE if this is legitimate\n",
+                       size, rpc_max_msg_size());
         return false;
     }
     try {
