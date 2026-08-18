@@ -36,6 +36,7 @@ static void test_hasher(testing & t);
 static void test_stats(testing & t);
 static void test_caps(testing & t);
 static void test_string_parts(testing & t);
+static void test_limits(testing & t);
 static void test_fuzzing(testing & t);
 
 static bool g_python_mode = false;
@@ -72,6 +73,7 @@ int main(int argc, char *argv[]) {
     t.test("string methods", test_string_methods);
     t.test("array methods", test_array_methods);
     t.test("object methods", test_object_methods);
+    t.test("limits", test_limits);
     if (!g_python_mode) {
         t.test("hasher", test_hasher);
         t.test("stats", test_stats);
@@ -2135,6 +2137,102 @@ static void test_string_parts(testing & t) {
         }
     });
 
+    t.test("repetition keeps the input marking of the repeated string", [](testing & t) {
+        // string repetition coalesces its output into as few parts as the marking allows,
+        // so check the marking survives it
+        jinja::string res = render("{{ val * 3 }}-{{ 'x' * 2 }}", json{{"val", "A"}});
+
+        if (t.assert_true("2 parts after the merge", res.parts.size() == 2)) {
+            t.assert_true("part 0 is the repeated input",  res.parts[0].val == "AAA" && res.parts[0].is_input);
+            t.assert_true("part 1 is from the template",   res.parts[1].val == "-xx" && !res.parts[1].is_input);
+        } else {
+            t.log("parts: " + std::to_string(res.parts.size()) + ", rendered: " + json(res.str()).dump());
+        }
+    });
+
+}
+
+// bounds on constructs that materialise a value sized by an integer literal, plus the
+// int64 edge cases around them. templates come from GGUF metadata and are executed at
+// load time (jinja::caps_get), so these must not be able to exhaust memory.
+static void test_limits(testing & t) {
+    // range() must count its elements without overflowing, and match python at the edges
+    test_template(t, "range with a step larger than the span",
+        "{% for i in range(1, 10, 9223372036854775807) %}{{ i }},{% endfor %}",
+        json::object(),
+        "1,"
+    );
+    test_template(t, "range spanning the whole int64 domain in two steps",
+        "{% for i in range(-9223372036854775807, 9223372036854775807, 9223372036854775807) %}{{ i }},{% endfor %}",
+        json::object(),
+        "-9223372036854775807,0,"
+    );
+    test_template(t, "range from int64 min with a huge step",
+        "{% for i in range(-9223372036854775808, 10, 9223372036854775807) %}{{ i }},{% endfor %}",
+        json::object(),
+        "-9223372036854775808,-1,"
+    );
+    test_template(t, "range with int64 min step is empty when ascending",
+        "{% for i in range(0, 10, -9223372036854775808) %}{{ i }},{% endfor %}",
+        json::object(),
+        ""
+    );
+    test_template(t, "range with equal int64 min bounds is empty",
+        "{% for i in range(-9223372036854775808, -9223372036854775808) %}{{ i }},{% endfor %}",
+        json::object(),
+        ""
+    );
+
+    if (g_python_mode) {
+        // python jinja2 has no such limits, nothing to cross-check
+        return;
+    }
+
+    // an oversized construct must raise, not allocate
+    static auto test_raises = [](testing & t, const std::string & name, const std::string & tmpl,
+                                 const std::string & expect_msg) {
+        t.test(name, [&tmpl, &expect_msg](testing & t) {
+            jinja::lexer lexer;
+            auto lexer_res = lexer.tokenize(tmpl);
+            jinja::program ast = jinja::parse_from_tokens(lexer_res);
+            jinja::context ctx(tmpl);
+            jinja::global_from_json(ctx, json::object(), true);
+            jinja::runtime runtime(ctx);
+            try {
+                runtime.gather_string_parts(runtime.execute(ast));
+                t.assert_true("expected the template to raise", false);
+            } catch (const std::exception & e) {
+                const std::string msg = e.what();
+                if (!t.assert_true("raised for the right reason",
+                                   msg.find(expect_msg) != std::string::npos)) {
+                    t.log("Expected to contain: " + expect_msg);
+                    t.log("Actual             : " + msg);
+                }
+            }
+        });
+    };
+
+    test_raises(t, "range() beyond the element limit",
+        "{% set _ = range(0, 4294967295) %}",
+        "range() would produce");
+    test_raises(t, "range() beyond the element limit via a huge span",
+        "{% set _ = range(-9223372036854775808, 9223372036854775807) %}",
+        "range() would produce");
+    test_raises(t, "string repetition beyond the byte limit",
+        "{% set _ = 'a' * 200000000 %}",
+        "string repetition would produce");
+    test_raises(t, "string doubled in a loop",
+        "{% set s = 'a' %}{% for i in range(0, 40) %}{% set s = s + s %}{% endfor %}",
+        "string concatenation would produce");
+    test_raises(t, "array doubled in a loop",
+        "{% set a = [1] %}{% for i in range(0, 40) %}{% set a = a + a %}{% endfor %}",
+        "array concatenation would produce");
+
+    // and the same constructs just under the limit must still work
+    test_template(t, "range() just under the element limit",
+        "{{ range(0, 1048576) | length }}", json::object(), "1048576");
+    test_template(t, "string repetition just under the byte limit",
+        "{{ ('ab' * 33554432) | length }}", json::object(), "67108864");
 }
 
 static void test_template_cpp(testing & t, const std::string & name, const std::string & tmpl, const json & vars, const std::string & expect) {

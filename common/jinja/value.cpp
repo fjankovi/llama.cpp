@@ -406,14 +406,34 @@ const func_builtins & global_builtins() {
             if (step == 0) {
                 throw raised_exception("range() step argument must not be zero");
             }
-            if (step > 0) {
-                for (int64_t i = start; i < stop; i += step) {
-                    out->push_back(mk_val<value_int>(i));
-                }
-            } else {
-                for (int64_t i = start; i > stop; i += step) {
-                    out->push_back(mk_val<value_int>(i));
-                }
+
+            // count the elements up-front, in unsigned arithmetic: both the span and the
+            // magnitude of the step can exceed INT64_MAX, so computing the span as int64_t
+            // (or letting i step past stop) is signed overflow. it also lets us bound the
+            // allocation before making it -- range() is otherwise an unbounded allocation
+            // primitive reachable from an untrusted chat template.
+            const bool     ascending = step > 0;
+            const bool     empty     = ascending ? start >= stop : start <= stop;
+            const uint64_t span      = ascending ? (uint64_t) stop  - (uint64_t) start
+                                                 : (uint64_t) start - (uint64_t) stop;
+            const uint64_t ustep     = ascending ? (uint64_t) step
+                                                 : (uint64_t) 0 - (uint64_t) step;
+            // note: written as div + rem rather than (span + ustep - 1) / ustep, which can
+            // itself overflow for extreme spans
+            const uint64_t count     = empty ? 0 : span / ustep + (span % ustep != 0 ? 1 : 0);
+
+            if (count > (uint64_t) max_value_elems) {
+                throw raised_exception("range() would produce " + std::to_string(count)
+                    + " elements, which exceeds the limit of " + std::to_string(max_value_elems));
+            }
+
+            out->val_arr.reserve(count);
+            for (uint64_t i = 0; i < count; i++) {
+                const uint64_t offset = i * ustep;
+                // in range by construction, so these conversions are value-preserving
+                const int64_t  val    = ascending ? (int64_t) ((uint64_t) start + offset)
+                                                  : (int64_t) ((uint64_t) start - offset);
+                out->push_back(mk_val<value_int>(val));
             }
             return out;
         }},

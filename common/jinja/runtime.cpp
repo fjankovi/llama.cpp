@@ -222,7 +222,12 @@ value binary_expression::execute_impl(context & ctx) {
         if (op.value == "+") {
             auto & left_arr = left_val->as_array();
             auto & right_arr = right_val->as_array();
+            if (left_arr.size() + right_arr.size() > (size_t) max_value_elems) {
+                throw std::runtime_error("array concatenation would produce more than "
+                    + std::to_string(max_value_elems) + " elements");
+            }
             auto result = mk_val<value_array>();
+            result->val_arr.reserve(left_arr.size() + right_arr.size());
             for (const auto & item : left_arr) {
                 result->push_back(item);
             }
@@ -245,9 +250,23 @@ value binary_expression::execute_impl(context & ctx) {
     if ((is_val<value_string>(left_val) || is_val<value_string>(right_val)) &&
             (op.value == "~" || op.value == "+")) {
         JJ_DEBUG("String concatenation with %s operator", op.value.c_str());
-        auto output = left_val->as_string().append(right_val->as_string());
+        auto lhs = left_val->as_string();
+        auto rhs = right_val->as_string();
+        // bounded for the same reason as repetition: a template can double a string in a
+        // loop ({% set s = s + s %}) and reach an arbitrary size in a handful of iterations.
+        // parts are bounded as well as bytes: append() does not coalesce (parts are only
+        // merged at the end, in runtime::gather_string_parts), so an intermediate value
+        // costs a string_part per concatenation, which dominates the byte count
+        if (lhs.length() + rhs.length() > (size_t) max_value_bytes) {
+            throw std::runtime_error("string concatenation would produce more than "
+                + std::to_string(max_value_bytes) + " bytes");
+        }
+        if (lhs.parts.size() + rhs.parts.size() > (size_t) max_value_elems) {
+            throw std::runtime_error("string concatenation would produce more than "
+                + std::to_string(max_value_elems) + " parts");
+        }
         auto res = mk_val<value_string>();
-        res->val_str = std::move(output);
+        res->val_str = std::move(lhs.append(rhs));
         return res;
     }
 
@@ -259,11 +278,29 @@ value binary_expression::execute_impl(context & ctx) {
         const auto & str = is_val<value_string>(left_val) ? left_val->as_string() : right_val->as_string();
         const int64_t repeat = is_val<value_int>(right_val) ? right_val->as_int() : left_val->as_int();
         auto res = mk_val<value_string>();
-        if (repeat <= 0) {
+        const size_t len = str.length();
+        if (repeat <= 0 || len == 0) {
+            // note: the len == 0 case also matters for bounding -- appending an empty
+            // string repeat times used to cost a string_part per repetition
             return res;
         }
+        // division rather than a multiply, so the check itself cannot overflow
+        if ((uint64_t) repeat > (uint64_t) max_value_bytes / len) {
+            throw std::runtime_error("string repetition would produce more than "
+                + std::to_string(max_value_bytes) + " bytes");
+        }
+        // append into the trailing part when the input marking allows it, instead of
+        // pushing a copy of the source parts per repetition: "x" * n used to cost n
+        // string_parts (~52 bytes each) to represent n bytes of text
+        res->val_str.parts.reserve(str.parts.size());
         for (int64_t i = 0; i < repeat; ++i) {
-            res->val_str.append(str);
+            for (const auto & part : str.parts) {
+                if (!res->val_str.parts.empty() && res->val_str.parts.back().is_input == part.is_input) {
+                    res->val_str.parts.back().val.append(part.val);
+                } else {
+                    res->val_str.parts.push_back(part);
+                }
+            }
         }
         return res;
     }

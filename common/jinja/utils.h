@@ -8,6 +8,16 @@
 
 namespace jinja {
 
+// Resource limits for template evaluation.
+//
+// Chat templates are read from GGUF metadata, which is not necessarily trusted, and
+// are executed at model load time (see jinja::caps_get). Constructs that materialise
+// a value proportional to an integer literal must therefore be bounded, otherwise a
+// template can exhaust host memory before it renders anything. Both limits are orders
+// of magnitude above what a real chat template needs.
+constexpr int64_t max_value_elems = 1 << 20; // elements in an array built by range() or by a + b
+constexpr int64_t max_value_bytes = 1 << 26; // bytes in a string built by "x" * n or by a + b
+
 static void string_replace_all(std::string & s, const std::string & search, const std::string & replace) {
     if (search.empty()) {
         return;
