@@ -956,6 +956,11 @@ bool llama_memory_recurrent::state_read_meta(llama_io_read_i & io, uint32_t cell
             return true;
         }
 
+        if (cell_count > size) {
+            LLAMA_LOG_ERROR("%s: session cell_count %u exceeds cache size %u\n", __func__, cell_count, size);
+            return false;
+        }
+
         llama_batch_allocr balloc(hparams.n_pos_per_embd());
 
         llama_ubatch ubatch = balloc.ubatch_reserve(cell_count, 1);

@@ -2222,6 +2222,11 @@ bool llama_kv_cache::state_read_meta(llama_io_read_i & io, uint32_t strm, uint32
         // single sequence
         seq_rm(dest_seq_id, -1, -1);
 
+        if (cell_count > cells.size()) {
+            LLAMA_LOG_ERROR("%s: session cell_count %u exceeds cache size %zu\n", __func__, cell_count, cells.size());
+            return false;
+        }
+
         llama_batch_allocr balloc(hparams.n_pos_per_embd());
 
         llama_ubatch ubatch = balloc.ubatch_reserve(cell_count, 1);
