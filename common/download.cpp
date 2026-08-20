@@ -866,6 +866,28 @@ static std::string common_docker_get_token(const std::string & repo) {
     return response["token"].get<std::string>();
 }
 
+// OCI reference grammar for a tag: [A-Za-z0-9_][A-Za-z0-9._-]{0,127}
+static bool is_valid_docker_tag(const std::string & tag) {
+    if (tag.empty() || tag.size() > 128) {
+        return false;
+    }
+    const unsigned char first = (unsigned char) tag[0];
+    if (!((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') ||
+          (first >= '0' && first <= '9') || first == '_')) {
+        return false;
+    }
+    return std::all_of(tag.begin(), tag.end(), [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+               c == '.' || c == '_' || c == '-';
+    });
+}
+
+// a reference may also be a digest, e.g. ai/smollm2:sha256:<64 hex>
+static bool is_valid_docker_digest_ref(const std::string & tag) {
+    static const std::regex re("^sha256:[a-fA-F0-9]{64}$");
+    return std::regex_match(tag, re);
+}
+
 std::string common_docker_resolve_model(const std::string & docker) {
     // Parse ai/smollm2:135M-Q4_0
     size_t      colon_pos = docker.find(':');
@@ -882,6 +904,13 @@ std::string common_docker_resolve_model(const std::string & docker) {
     size_t      slash_pos = docker.find('/');
     if (slash_pos == std::string::npos) {
         repo.insert(0, "ai/");
+    }
+
+    // the tag is spliced into the manifest URL and into the local cache file name, so validate it
+    // before it is used for either
+    const bool tag_is_digest = is_valid_docker_digest_ref(tag);
+    if (!is_valid_docker_tag(tag) && !tag_is_digest) {
+        throw std::runtime_error("invalid characters in Docker model tag: " + tag);
     }
 
     LOG_INF("%s: Downloading Docker Model: %s:%s\n", __func__, repo.c_str(), tag.c_str());
@@ -946,7 +975,12 @@ std::string common_docker_resolve_model(const std::string & docker) {
         // Prepare local filename
         std::string model_filename = repo;
         std::replace(model_filename.begin(), model_filename.end(), '/', '_');
-        model_filename += "_" + tag + ".gguf";
+        std::string tag_filename = tag;
+        if (tag_is_digest) {
+            // ':' is a drive separator / alternate data stream marker on windows
+            std::replace(tag_filename.begin(), tag_filename.end(), ':', '_');
+        }
+        model_filename += "_" + tag_filename + ".gguf";
         std::string local_path = fs_get_cache_file(model_filename);
 
         const std::string blob_url = url_prefix + "/blobs/" + gguf_digest;

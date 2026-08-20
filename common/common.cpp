@@ -1115,7 +1115,18 @@ std::string fs_get_config_directory() {
 }
 
 std::string fs_get_cache_file(const std::string & filename) {
-    GGML_ASSERT(filename.find(DIRECTORY_SEPARATOR) == std::string::npos);
+    // reject anything that could escape the cache directory. both separators are checked on every
+    // platform: win32 accepts '/' as well as '\\', so a platform-specific check leaves a hole there.
+    if (filename.empty() || filename == "." || filename == ".." ||
+        filename.find('/')  != std::string::npos ||
+        filename.find('\\') != std::string::npos
+#ifdef _WIN32
+        // drive-relative paths and NTFS alternate data streams
+        || filename.find(':') != std::string::npos
+#endif
+    ) {
+        throw std::runtime_error("invalid cache file name: " + filename);
+    }
     std::string cache_directory = fs_get_cache_directory();
     const bool success = fs_create_directory_with_parents(cache_directory);
     if (!success) {
