@@ -454,6 +454,7 @@ class SchemaConverter:
                 return (' '.join(to_rule(x) for x in seq), False)
 
             while i < length:
+                i_start = i
                 c = pattern[i]
                 if c == '.':
                     seq.append((get_dot(), False))
@@ -485,9 +486,13 @@ class SchemaConverter:
                     seq.append(('|', False))
                     i += 1
                 elif c in ('*', '+', '?'):
+                    if not seq:
+                        raise ValueError(f'Nothing to repeat at position {i} in /{pattern}/')
                     seq[-1] = (to_rule(seq[-1]) + c, False)
                     i += 1
                 elif c == '{':
+                    if not seq:
+                        raise ValueError(f'Nothing to repeat at position {i} in /{pattern}/')
                     curly_brackets = c
                     i += 1
                     while i < length and pattern[i] != '}':
@@ -543,6 +548,11 @@ class SchemaConverter:
                             break
                     if literal:
                         seq.append((literal, True))
+
+                # every branch above must consume at least one character; a lone ']' or '}'
+                # matches no branch and leaves i unchanged, which would spin forever
+                if i == i_start:
+                    raise ValueError(f'Unsupported character {c!r} at position {i} in /{pattern}/')
 
             return join_seq()
 

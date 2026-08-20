@@ -410,6 +410,7 @@ private:
             };
 
             while (i < length) {
+                const size_t i_start = i;
                 char c = sub_pattern[i];
                 if (c == '.') {
                     seq.emplace_back(get_dot(), false);
@@ -465,9 +466,17 @@ private:
                     seq.emplace_back("|", false);
                     i++;
                 } else if (c == '*' || c == '+' || c == '?') {
+                    if (seq.empty()) {
+                        _errors.push_back("Nothing to repeat at position " + std::to_string(i));
+                        return std::make_pair("", false);
+                    }
                     seq.back() = std::make_pair(to_rule(seq.back()) + c, false);
                     i++;
                 } else if (c == '{') {
+                    if (seq.empty()) {
+                        _errors.push_back("Nothing to repeat at position " + std::to_string(i));
+                        return std::make_pair("", false);
+                    }
                     std::string curly_brackets = std::string(1, c);
                     i++;
                     while (i < length && sub_pattern[i] != '}') {
@@ -547,6 +556,14 @@ private:
                     if (!literal.empty()) {
                         seq.emplace_back(literal, true);
                     }
+                }
+
+                // every branch above must consume at least one character; a lone ']' or '}'
+                // matches no branch and leaves i unchanged, which would spin forever
+                if (i == i_start) {
+                    _errors.push_back("Unsupported character '" + std::string(1, c) +
+                                      "' at position " + std::to_string(i));
+                    return std::make_pair("", false);
                 }
             }
             return join_seq();

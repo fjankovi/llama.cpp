@@ -329,6 +329,56 @@ static void test_all(const std::string & lang, std::function<void(const TestCase
     });
 
     test({
+        FAILURE,
+        "pattern with quantifier at start of pattern",
+        R"""({
+            "type": "string",
+            "pattern": "^*$"
+        })""",
+        ""
+    });
+
+    test({
+        FAILURE,
+        "pattern with quantifier at start of group",
+        R"""({
+            "type": "string",
+            "pattern": "^(?:+)$"
+        })""",
+        ""
+    });
+
+    test({
+        FAILURE,
+        "pattern with repetition range at start of pattern",
+        R"""({
+            "type": "string",
+            "pattern": "^{1,2}x$"
+        })""",
+        ""
+    });
+
+    test({
+        FAILURE,
+        "pattern with unmatched closing square bracket",
+        R"""({
+            "type": "string",
+            "pattern": "^a]b$"
+        })""",
+        ""
+    });
+
+    test({
+        FAILURE,
+        "pattern with unmatched closing curly bracket",
+        R"""({
+            "type": "string",
+            "pattern": "^a}b$"
+        })""",
+        ""
+    });
+
+    test({
         SUCCESS,
         "empty schema (object)",
         "{}",
