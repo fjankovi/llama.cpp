@@ -27,6 +27,20 @@ server_http_context::server_http_context()
 
 server_http_context::~server_http_context() = default;
 
+// compare a secret against a caller-supplied value without leaking, via timing,
+// either where the two first differ or how long the secret is. the loop runs for
+// exactly `known.size()` iterations regardless of `given`, and the length
+// mismatch is folded into the accumulator instead of causing an early return.
+// `volatile` keeps the compiler from turning this back into a short-circuit.
+static bool constant_time_eq(const std::string & known, const std::string & given) {
+    volatile unsigned char diff = (unsigned char) ((known.size() ^ given.size()) != 0);
+    for (size_t i = 0; i < known.size(); i++) {
+        const unsigned char g = i < given.size() ? (unsigned char) given[i] : 0;
+        diff |= (unsigned char) (known[i] ^ g);
+    }
+    return diff == 0;
+}
+
 static void log_server_request(const httplib::Request & req, const httplib::Response & res) {
     // skip logging requests that are regularly sent, to avoid log spam
     if (req.path == "/health"
@@ -227,8 +241,14 @@ bool server_http_context::init(const common_params & params) {
             req_api_key = req_api_key.substr(prefix.size());
         }
 
-        // validate the API key
-        if (std::find(api_keys.begin(), api_keys.end(), req_api_key) != api_keys.end()) {
+        // validate the API key. check every entry with a timing-safe compare and
+        // accumulate with |= rather than short-circuiting, so neither the outcome
+        // nor which key matched is observable through response timing.
+        bool valid = false;
+        for (const std::string & key : api_keys) {
+            valid |= constant_time_eq(key, req_api_key);
+        }
+        if (valid) {
             return true; // API key is valid
         }
 
