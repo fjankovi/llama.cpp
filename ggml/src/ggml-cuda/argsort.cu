@@ -49,6 +49,10 @@ void argsort_f32_i32_cuda_cub(ggml_cuda_pool & pool,
                               const int        nrows,
                               ggml_sort_order  order,
                               cudaStream_t     stream) {
+    // CUB takes the item count as int, and the helper kernels index with 32-bit arithmetic
+    GGML_ASSERT(nrows < INT_MAX);                        // nrows + 1 below
+    GGML_ASSERT((int64_t) ncols * nrows <= INT_MAX);
+
     ggml_cuda_pool_alloc<int>   temp_indices_alloc(pool, ncols * nrows);
     ggml_cuda_pool_alloc<float> temp_keys_alloc(pool, ncols * nrows);
 
@@ -213,8 +217,8 @@ static __global__ void k_argsort_f32_i32(const float * x, int * dst, const int n
     }
 }
 
-static int next_power_of_2(int x) {
-    int n = 1;
+static int64_t next_power_of_2(int64_t x) {
+    int64_t n = 1;
     while (n < x) {
         n *= 2;
     }
@@ -228,7 +232,7 @@ void argsort_f32_i32_cuda_bitonic(const float *   x,
                                   ggml_sort_order order,
                                   cudaStream_t    stream) {
     // bitonic sort requires ncols to be power of 2
-    const int ncols_pad = next_power_of_2(ncols);
+    const int64_t ncols_pad = next_power_of_2(ncols);
 
     const dim3 block_dims(ncols_pad, 1, 1);
     const dim3 block_nums(nrows, 1, 1);
@@ -263,8 +267,12 @@ void ggml_cuda_op_argsort(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
 
     enum ggml_sort_order order = (enum ggml_sort_order) dst->op_params[0];
 
+    // the sort kernels and the CUB calls below all index with 32-bit arithmetic
+    GGML_ASSERT(ncols <= INT_MAX);
+    GGML_ASSERT(nrows <= INT_MAX);
+
 #ifdef GGML_CUDA_USE_CUB
-    const int    ncols_pad      = next_power_of_2(ncols);
+    const int64_t ncols_pad     = next_power_of_2(ncols);
     const size_t shared_mem     = ncols_pad * sizeof(int);
     const size_t max_shared_mem = ggml_cuda_info().devices[ggml_cuda_get_device()].smpb;
 
