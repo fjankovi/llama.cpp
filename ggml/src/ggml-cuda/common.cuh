@@ -1196,6 +1196,8 @@ struct ggml_cuda_pool_alloc {
     T * alloc(size_t size) {
         GGML_ASSERT(pool != nullptr);
         GGML_ASSERT(ptr == nullptr);
+        // sizeof(T) is a compile-time constant, so this folds to a single comparison
+        GGML_ASSERT(size <= SIZE_MAX / sizeof(T) && "pool allocation size overflows size_t");
         ptr = (T *) pool->alloc(size * sizeof(T), &this->actual_size);
         return ptr;
     }
