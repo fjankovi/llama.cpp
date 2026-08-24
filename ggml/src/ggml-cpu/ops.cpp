@@ -4094,6 +4094,7 @@ static void ggml_compute_forward_group_norm_f32(
 
     int n_channels = src0->ne[2];
     int n_groups = dst->op_params[0];
+    GGML_ASSERT(n_groups > 0);
     int n_channels_per_group = (n_channels + n_groups - 1) / n_groups;
     for (int i = ith; i < n_groups; i += nth) {
         int start = i * n_channels_per_group;

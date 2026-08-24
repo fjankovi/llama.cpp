@@ -57,10 +57,12 @@ static void norm_f32(const float* x, float* dst, const int ncols,
     }
 }
 
-static void group_norm_f32(const float* x, float* dst, const int group_size, const int ne_elements, const float eps,
+static void group_norm_f32(const float* x, float* dst, const int64_t group_size, const int64_t ne_elements, const float eps,
     const sycl::nd_item<3>& item_ct1, float* s_sum, int block_size) {
-    int start = item_ct1.get_group(2) * group_size;
-    int end = start + group_size;
+    // note: the index arithmetic must be 64-bit - get_group(2)*group_size can exceed INT_MAX, and
+    //       truncating to int wraps to a negative start/end pair that still satisfies start < end
+    int64_t start = (int64_t) item_ct1.get_group(2) * group_size;
+    int64_t end = start + group_size;
     const int nthreads = item_ct1.get_local_range(2);
     const int nwarps = nthreads / WARP_SIZE;
     start += item_ct1.get_local_id(2);
@@ -72,7 +74,7 @@ static void group_norm_f32(const float* x, float* dst, const int group_size, con
 
     float tmp = 0.0f; // partial sum for thread in warp
 
-    for (int j = start; j < end; j += block_size) {
+    for (int64_t j = start; j < end; j += block_size) {
         tmp += x[j];
     }
 
@@ -105,7 +107,7 @@ static void group_norm_f32(const float* x, float* dst, const int group_size, con
     float mean = tmp / group_size;
     tmp = 0.0f;
 
-    for (int j = start; j < end; j += block_size) {
+    for (int64_t j = start; j < end; j += block_size) {
         float xi = x[j] - mean;
         dst[j] = xi;
         tmp += xi * xi;
@@ -139,7 +141,7 @@ static void group_norm_f32(const float* x, float* dst, const int group_size, con
 
     float variance = tmp / group_size;
     float scale = sycl::rsqrt(variance + eps);
-    for (int j = start; j < end; j += block_size) {
+    for (int64_t j = start; j < end; j += block_size) {
         dst[j] *= scale;
     }
 }
@@ -289,8 +291,8 @@ static void norm_f32_sycl(const float * x, float * dst, const int ncols, const i
 }
 
 static void group_norm_f32_sycl(const float* x, float* dst,
-    const int num_groups, const float eps, const int group_size,
-    const int ne_elements, queue_ptr stream, int device) {
+    const int num_groups, const float eps, const int64_t group_size,
+    const int64_t ne_elements, queue_ptr stream, int device) {
     if (group_size < 1024) {
         const sycl::range<3> block_dims(1, 1, WARP_SIZE);
         stream->submit([&](sycl::handler& cgh) {
@@ -521,6 +523,7 @@ void ggml_sycl_op_group_norm(ggml_backend_sycl_context& ctx, ggml_tensor* dst) {
     GGML_ASSERT(dst->type == GGML_TYPE_F32);
 
     int num_groups = dst->op_params[0];
+    GGML_ASSERT(num_groups > 0);
     dpct::queue_ptr main_stream = ctx.stream();
     SYCL_CHECK(ggml_sycl_set_device(ctx.device));
 
@@ -530,7 +533,7 @@ void ggml_sycl_op_group_norm(ggml_backend_sycl_context& ctx, ggml_tensor* dst) {
     float eps;
     memcpy(&eps, dst->op_params + 1, sizeof(float));
 
-    int group_size = dst->src[0]->ne[0] * dst->src[0]->ne[1] * ((dst->src[0]->ne[2] + num_groups - 1) / num_groups);
+    const int64_t group_size = dst->src[0]->ne[0] * dst->src[0]->ne[1] * ((dst->src[0]->ne[2] + num_groups - 1) / num_groups);
     group_norm_f32_sycl(src0_dd, dst_dd, num_groups, eps, group_size, dst->src[0]->ne[0] * dst->src[0]->ne[1] * dst->src[0]->ne[2], main_stream, ctx.device);
 }
 

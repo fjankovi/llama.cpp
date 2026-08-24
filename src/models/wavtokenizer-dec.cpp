@@ -4,6 +4,10 @@ void llama_model_wavtokenizer_dec::load_arch_hparams(llama_model_loader & ml) {
     ml.get_key(LLM_KV_ATTENTION_LAYERNORM_EPS,    hparams.f_norm_eps);
     ml.get_key(LLM_KV_ATTENTION_GROUPNORM_EPS,    hparams.f_norm_group_eps);
     ml.get_key(LLM_KV_ATTENTION_GROUPNORM_GROUPS, hparams.n_norm_groups);
+
+    if (hparams.n_norm_groups == 0) {
+        throw std::runtime_error("invalid n_norm_groups: must be > 0");
+    }
 }
 
 void llama_model_wavtokenizer_dec::load_arch_tensors(llama_model_loader &) {
