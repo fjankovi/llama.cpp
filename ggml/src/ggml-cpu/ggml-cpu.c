@@ -415,6 +415,7 @@ static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
 };
 
 const struct ggml_type_traits_cpu * ggml_get_type_traits_cpu(enum ggml_type type) {
+    GGML_ASSERT(type >= 0 && type < GGML_TYPE_COUNT);
     return &type_traits_cpu[type];
 }
 
